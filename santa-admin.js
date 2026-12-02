@@ -3,10 +3,27 @@ const $=s=>document.querySelector(s);
 const $$=s=>Array.from(document.querySelectorAll(s));
 const esc=v=>String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#039;"}[c]));
 let allBookings=[];
-let filterMode="all";
+let filterMode="upcoming";
 let filterDate=null;
 
 function message(t){$("#msg").textContent=t;$("#msg").classList.remove("hidden")}
+async function recordAdminActivity(eventType,summary,metadata={}){
+  try{
+    const {data:{user}}=await sb.auth.getUser();
+    if(!user)return;
+    const {error}=await sb.from("santa_admin_audit_log").insert({actor_id:user.id,event_type:eventType,summary,metadata});
+    if(error)console.warn("Could not record administrator activity",error.message);
+  }catch(error){console.warn("Could not record administrator activity",error?.message||error)}
+}
+async function loadAuditLog(){
+  const container=$("#audit-list");
+  if(!container)return;
+  container.textContent="Loading activity…";
+  const {data,error}=await sb.from("santa_admin_audit_log").select("id,actor_email,event_type,summary,created_at").order("created_at",{ascending:false}).limit(100);
+  if(error){container.innerHTML='<p class="audit-empty">The activity log could not be loaded. Please refresh or check administrator access.</p>';return}
+  if(!data?.length){container.innerHTML='<p class="audit-empty">No administrator activity has been recorded yet.</p>';return}
+  container.innerHTML=data.map(item=>'<div class="audit-row"><div class="audit-time">'+esc(formatDateTime(item.created_at))+'</div><div class="audit-actor">'+esc(item.actor_email||"System")+'</div><div class="audit-summary">'+esc(item.summary||item.event_type||"Activity")+'</div></div>').join("");
+}
 function formatDateTime(value){
   if(!value)return "Time not set";
   return new Date(value).toLocaleString("en-GB",{weekday:"short",day:"numeric",month:"short",year:"numeric",hour:"2-digit",minute:"2-digit"});
@@ -156,6 +173,8 @@ function currentVisibleBookings(){
   else if(filterMode==="today"){const key=dateKey(new Date());bookings=bookings.filter(b=>dateKey(b.visit_starts_at)===key)}
   else if(filterMode==="tomorrow"){const d=new Date();d.setDate(d.getDate()+1);bookings=bookings.filter(b=>dateKey(b.visit_starts_at)===dateKey(d))}
   else if(filterMode==="date"&&filterDate) bookings=bookings.filter(b=>dateKey(b.visit_starts_at)===filterDate);
+  else if(filterMode==="upcoming") bookings=bookings.filter(b=>!b.visit_starts_at||new Date(b.visit_ends_at||b.visit_starts_at).getTime()>=Date.now());
+  else if(filterMode==="past") bookings=bookings.filter(b=>b.visit_starts_at&&new Date(b.visit_ends_at||b.visit_starts_at).getTime()<Date.now());
   return bookings;
 }
 function render(){
@@ -163,7 +182,7 @@ function render(){
   const session=nextSessionStart();
   const confirmed=bookings.filter(b=>!isCancelled(b));
   $("#booking-count").textContent=bookings.length+" booking"+(bookings.length===1?"":"s")+(confirmed.length!==bookings.length?" · "+confirmed.length+" active":"");
-  let title="All bookings";
+  let title=filterMode==="upcoming"?"Upcoming sessions":filterMode==="past"?"Past sessions · Archive":"All bookings";
   if(filterMode==="next") title=session===null?"No upcoming sessions":("Next session · "+formatDateTime(new Date(session)));
   if(filterMode==="today") title="Today · "+shortDate(new Date());
   if(filterMode==="tomorrow"){const d=new Date();d.setDate(d.getDate()+1);title="Tomorrow · "+shortDate(d)}
@@ -193,7 +212,7 @@ async function updateBookingField(id,field,value){
   render();
 }
 async function selectAllGroupBookings(){
-  if(filterMode==="all"||filterMode==="next"){alert("Choose a specific date using Today, Tomorrow or Choose date before selecting all group bookings. This prevents accidentally selecting bookings from multiple days.");return}
+  if(filterMode==="all"||filterMode==="next"||filterMode==="upcoming"||filterMode==="past"){alert("Choose a specific date using Today, Tomorrow or Choose date before selecting group bookings. This prevents accidentally selecting bookings from multiple days.");return}
   const visible=currentVisibleBookings();
   const candidates=visible.filter(b=>isGroupBooking(b)&&!isCancelled(b));
   if(!candidates.length){alert("There are no group bookings on this date.");return}
@@ -387,10 +406,12 @@ async function load(){
    }
  }
  render();
+ await loadAuditLog();
 }
-$$(".filter-buttons button").forEach(btn=>btn.onclick=()=>{filterMode=btn.dataset.filter;filterDate=null;$("#date-filter").value="";render()});
+$(".filter-buttons button").forEach(btn=>btn.onclick=()=>{filterMode=btn.dataset.filter;filterDate=null;$("#date-filter").value="";render()});
 $("#date-filter").onchange=()=>{filterDate=$("#date-filter").value;filterMode=filterDate?"date":"all";render()};
 $("#print").onclick=()=>window.print();
+$("#refresh-audit")?.addEventListener("click",loadAuditLog);
 $("#select-all-groups").onclick=selectAllGroupBookings;
 $("#clear-group-selection").onclick=clearGroupSelection;
 $("#print-group-briefing").onclick=printSelectedGroup;
@@ -400,7 +421,7 @@ $("#signup").onclick=async()=>{
  if(password.length<8)return message("Use a password of at least 8 characters.");
  const {data,error}=await sb.auth.signUp({email,password});
  if(error)return message(error.message);
- if(data.session){load();return}
+ if(data.session){await load();await recordAdminActivity("login","Signed in");await loadAuditLog();return}
  message("Account created. Check your email if Supabase asks you to confirm the account, then sign in.");
 };
 $("#login").onclick=async()=>{
@@ -414,6 +435,8 @@ $("#login").onclick=async()=>{
   if(error)throw error;
   if(!data?.user)throw new Error("Supabase did not return a signed-in user.");
   await load();
+  await recordAdminActivity("login","Signed in");
+  await loadAuditLog();
  }catch(error){
   console.error("Santa admin sign-in failed",error);
   message(error?.message||"Sign-in failed. Please try again.");
@@ -439,7 +462,7 @@ $("#forgot-password").onclick=async()=>{
     button.disabled=false;button.textContent="Forgot password?";
   }
 };
-$("#logout").onclick=async()=>{await sb.auth.signOut();load()};
+$("#logout").onclick=async()=>{await recordAdminActivity("logout","Signed out");await sb.auth.signOut();load()};
 load();
 $("#bo-count")?.addEventListener("change",renderBoxOfficeChildren);
 $("#bo-event")?.addEventListener("change",updateBoxOfficeTicketTypes);
