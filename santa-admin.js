@@ -8,14 +8,39 @@ let filterMode="upcoming";
 let filterDate=null;
 
 function message(t){$("#msg").textContent=t;$("#msg").classList.remove("hidden")}
-async function recordAdminActivity(eventType,summary,metadata={}){
+async function recordAdminActivity(eventType,summary,metadata={},actorId=null){
   try{
-    const {data:{user}}=await sb.auth.getUser();
-    if(!user)return;
-    const {error}=await sb.from("santa_admin_audit_log").insert({actor_id:user.id,event_type:eventType,summary,metadata});
+    const id=actorId||(await sb.auth.getUser()).data?.user?.id;
+    if(!id)return;
+    const {error}=await sb.from("santa_admin_audit_log").insert({actor_id:id,event_type:eventType,summary,metadata});
     if(error)console.warn("Could not record administrator activity",error.message);
   }catch(error){console.warn("Could not record administrator activity",error?.message||error)}
 }
+let trackedAuthUserId=null;
+let signInLoggedForPage=false;
+sb.auth.onAuthStateChange((event,session)=>{
+  if(event==="INITIAL_SESSION"){
+    trackedAuthUserId=session?.user?.id||null;
+    return;
+  }
+  if(event==="SIGNED_IN"&&session?.user?.id){
+    trackedAuthUserId=session.user.id;
+    if(!signInLoggedForPage){
+      signInLoggedForPage=true;
+      const actorId=session.user.id;
+      queueMicrotask(()=>recordAdminActivity("login","Signed in",{},actorId));
+    }
+    return;
+  }
+  if(event==="SIGNED_OUT"){
+    const actorId=trackedAuthUserId;
+    trackedAuthUserId=null;
+    signInLoggedForPage=false;
+    if(actorId)queueMicrotask(()=>recordAdminActivity("logout","Signed out",{},actorId));
+    return;
+  }
+  if(session?.user?.id)trackedAuthUserId=session.user.id;
+});
 async function loadAuditLog(){
   const container=$("#audit-list");
   if(!container)return;
@@ -236,6 +261,7 @@ async function clearGroupSelection(){
 function printSelectedGroup(){
   const selected=allBookings.filter(b=>b.group_print_selected&&!isCancelled(b)&&isGroupBooking(b)).sort((a,b)=>new Date(a.visit_starts_at)-new Date(b.visit_starts_at));
   if(!selected.length){alert("Select one or more group bookings first.");return}
+  void recordAdminActivity("group_print_briefing","Printed group visit briefing",{booking_count:selected.length,child_count:selected.reduce((n,b)=>n+(b.santa_children||[]).length,0)});
   const children=selected.flatMap(b=>(b.santa_children||[]).map(c=>({booking:b,child:c})));
   const childHtml=children.map(({booking:b,child:c})=>{
     const photo=c.photo_url?'<img src="'+esc(c.photo_url)+'" alt="Photo of '+esc(c.preferred_name||"child")+'">':'<div class="photo-empty">No photo</div>';
@@ -427,7 +453,7 @@ $("#signup").onclick=async()=>{
  if(password.length<8)return message("Use a password of at least 8 characters.");
  const {data,error}=await sb.auth.signUp({email,password});
  if(error)return message(error.message);
- if(data.session){await load();await recordAdminActivity("login","Signed in");await loadAuditLog();return}
+ if(data.session){await load();await loadAuditLog();return}
  message("Account created. Check your email if Supabase asks you to confirm the account, then sign in.");
 };
 $("#login").onclick=async()=>{
@@ -441,7 +467,6 @@ $("#login").onclick=async()=>{
   if(error)throw error;
   if(!data?.user)throw new Error("Supabase did not return a signed-in user.");
   await load();
-  await recordAdminActivity("login","Signed in");
   await loadAuditLog();
  }catch(error){
   console.error("Santa admin sign-in failed",error);
@@ -468,7 +493,7 @@ $("#forgot-password").onclick=async()=>{
     button.disabled=false;button.textContent="Forgot password?";
   }
 };
-$("#logout").onclick=async()=>{await recordAdminActivity("logout","Signed out");await sb.auth.signOut();load()};
+$("#logout").onclick=async()=>{await sb.auth.signOut();load()};
 load();
 $("#bo-count")?.addEventListener("change",renderBoxOfficeChildren);
 $("#bo-event")?.addEventListener("change",updateBoxOfficeTicketTypes);
@@ -519,6 +544,7 @@ function printSessionPack(dateValue,onlyIndex=null){
   if(!groups.length){alert("There are no confirmed sessions to print for this date.");return}
   const selected=onlyIndex===null?groups:[groups[onlyIndex]].filter(Boolean);
   if(!selected.length)return;
+  void recordAdminActivity("session_print_pack","Printed session print pack",{date:dateValue,session_count:selected.length,scope:onlyIndex===null?"all_sessions":"single_session"});
   const pages=selected.map(g=>sessionSheetHtml(g,groups.indexOf(g),groups.length,dateValue)).join("");
   const html='<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Santa Session Print Pack</title><style>'+
   '*{box-sizing:border-box}html,body{margin:0;padding:0;font-family:Arial,sans-serif;color:#171717}.actions{padding:12px;background:#fdf6e8;display:flex;gap:10px;position:sticky;top:0;z-index:5}.actions button{border:0;border-radius:20px;padding:10px 16px;background:#7a1f2e;color:#fff;font-weight:bold}.actions .secondary{background:#e8d5b0;color:#1a1208}.session-sheet{width:210mm;min-height:297mm;position:relative;page-break-after:always;break-after:page;display:block;padding:25.5mm 0;overflow:visible}.trim-area{width:159mm;min-height:246mm;margin:0 auto;border:1px dashed #bbb;padding:4mm;display:block;overflow:visible}.sheet-content{display:block}.sheet-head{border-bottom:1.2mm solid #7a1f2e;padding-bottom:3mm;margin-bottom:2mm}.sheet-brand{font-size:10pt;letter-spacing:1.5pt;font-weight:bold;color:#7a1f2e}.sheet-date{font-size:17pt;font-weight:bold;margin-top:2mm}.sheet-time{font-size:30pt;line-height:1.05;font-weight:bold;color:#7a1f2e}.sheet-meta{font-size:11pt;font-weight:bold;margin-top:2mm}.sheet-counter{font-size:9pt;color:#555;margin-top:1mm}.sheet-families{flex:1;overflow:visible}.family{border-bottom:.3mm solid #bbb;padding:3mm 0;break-inside:avoid;page-break-inside:avoid}.booked-by{font-size:9pt;color:#555;margin-top:2mm}.kid{display:flex;gap:3mm;padding:2mm 0;break-inside:avoid;page-break-inside:avoid}.kid-info{font-size:11pt;line-height:1.35;min-width:0}.kid-name{font-size:17pt;line-height:1.2;font-weight:bold;color:#7a1f2e;margin-bottom:1.5mm}.kid-name span{font-size:11pt;font-weight:normal;color:#444}.family p{font-size:11pt;margin:1.5mm 0}.sheet-content footer{font-size:9pt;color:#555;border-top:.2mm solid #bbb;padding-top:2mm;margin-top:2mm}.overflow-warning{margin:12px;padding:12px;background:#f3d8d8;color:#5b1717;border-radius:8px}.overflow-warning button{margin-left:8px}@page{size:A4;margin:0}@media print{.actions,.overflow-warning{display:none!important}.session-sheet{margin:0}.trim-area{border:0}.session-sheet:last-child{page-break-after:auto;break-after:auto}}'+
