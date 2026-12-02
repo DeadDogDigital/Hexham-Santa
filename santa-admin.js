@@ -408,7 +408,7 @@ async function load(){
  render();
  await loadAuditLog();
 }
-$(".filter-buttons button").forEach(btn=>btn.onclick=()=>{filterMode=btn.dataset.filter;filterDate=null;$("#date-filter").value="";render()});
+$$(".filter-buttons button").forEach(btn=>btn.onclick=()=>{filterMode=btn.dataset.filter;filterDate=null;$("#date-filter").value="";render()});
 $("#date-filter").onchange=()=>{filterDate=$("#date-filter").value;filterMode=filterDate?"date":"all";render()};
 $("#print").onclick=()=>window.print();
 $("#refresh-audit")?.addEventListener("click",loadAuditLog);
