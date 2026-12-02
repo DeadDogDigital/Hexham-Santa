@@ -7,6 +7,24 @@ let filterMode="upcoming";
 let filterDate=null;
 
 function message(t){$("#msg").textContent=t;$("#msg").classList.remove("hidden")}
+async function recordAdminActivity(eventType,summary,metadata={}){
+  try{
+    const {data:{user}}=await sb.auth.getUser();
+    if(!user)return;
+    const {error}=await sb.from("santa_admin_audit_log").insert({actor_id:user.id,actor_email:user.email||null,event_type:eventType,summary,metadata});
+    if(error)console.warn("Could not record administrator activity",error.message);
+  }catch(error){console.warn("Could not record administrator activity",error?.message||error)}
+}
+async function loadAuditLog(){
+  const container=$("#audit-list");
+  if(!container)return;
+  container.textContent="Loading activity…";
+  const {data,error}=await sb.from("santa_admin_audit_log").select("id,actor_email,event_type,summary,created_at").order("created_at",{ascending:false}).limit(100);
+  if(error){container.innerHTML='<p class="audit-empty">The activity log is not available in this environment yet. The database migration still needs to be applied.</p>';return}
+  if(!data?.length){container.innerHTML='<p class="audit-empty">No administrator activity has been recorded yet.</p>';return}
+  container.innerHTML=data.map(item=>'<div class="audit-row"><div class="audit-time">'+esc(formatDateTime(item.created_at))+'</div><div class="audit-actor">'+esc(item.actor_email||"System")+'</div><div class="audit-summary">'+esc(item.summary||item.event_type||"Activity")+'</div></div>').join("");
+}
+
 function formatDateTime(value){
   if(!value)return "Time not set";
   return new Date(value).toLocaleString("en-GB",{weekday:"short",day:"numeric",month:"short",year:"numeric",hour:"2-digit",minute:"2-digit"});
@@ -389,10 +407,12 @@ async function load(){
    }
  }
  render();
+ await loadAuditLog();
 }
 $$(".filter-buttons button").forEach(btn=>btn.onclick=()=>{filterMode=btn.dataset.filter;filterDate=null;$("#date-filter").value="";render()});
 $("#date-filter").onchange=()=>{filterDate=$("#date-filter").value;filterMode=filterDate?"date":"all";render()};
 $("#print").onclick=()=>window.print();
+$("#refresh-audit")?.addEventListener("click",loadAuditLog);
 $("#select-all-groups").onclick=selectAllGroupBookings;
 $("#clear-group-selection").onclick=clearGroupSelection;
 $("#print-group-briefing").onclick=printSelectedGroup;
@@ -416,6 +436,8 @@ $("#login").onclick=async()=>{
   if(error)throw error;
   if(!data?.user)throw new Error("Supabase did not return a signed-in user.");
   await load();
+  await recordAdminActivity("login","Signed in");
+  await loadAuditLog();
  }catch(error){
   console.error("Santa admin sign-in failed",error);
   message(error?.message||"Sign-in failed. Please try again.");
@@ -441,7 +463,7 @@ $("#forgot-password").onclick=async()=>{
     button.disabled=false;button.textContent="Forgot password?";
   }
 };
-$("#logout").onclick=async()=>{await sb.auth.signOut();load()};
+$("#logout").onclick=async()=>{await recordAdminActivity("logout","Signed out");await sb.auth.signOut();load()};
 load();
 $("#bo-count")?.addEventListener("change",renderBoxOfficeChildren);
 $("#bo-event")?.addEventListener("change",updateBoxOfficeTicketTypes);
