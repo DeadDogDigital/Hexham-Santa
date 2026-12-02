@@ -1,6 +1,7 @@
 const sb=window.supabase.createClient("https://atqhqizzfnsokulmupmy.supabase.co","sb_publishable_-TvnUkpHRB9jkkNqJQAXCA_tkaAeY7_");
 const $=s=>document.querySelector(s);
-const $$=s=>Array.from(document.querySelectorAll(s));
+const $=s=>Array.from(document.querySelectorAll(s));
+const AUDIT_OWNER_ID="c58bc46e-a04f-4369-b7f0-f0baed44b38d";
 const esc=v=>String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#039;"}[c]));
 let allBookings=[];
 let filterMode="upcoming";
@@ -18,6 +19,8 @@ async function recordAdminActivity(eventType,summary,metadata={}){
 async function loadAuditLog(){
   const container=$("#audit-list");
   if(!container)return;
+  const {data:{user}}=await sb.auth.getUser();
+  if(user?.id!==AUDIT_OWNER_ID){$("#activity-log")?.classList.add("hidden");$("#activity-log-link")?.classList.add("hidden");return;}
   container.textContent="Loading activity…";
   const {data,error}=await sb.from("santa_admin_audit_log").select("id,actor_email,event_type,summary,created_at").order("created_at",{ascending:false}).limit(100);
   if(error){container.innerHTML='<p class="audit-empty">The activity log could not be loaded. Please refresh or check administrator access.</p>';return}
@@ -383,6 +386,9 @@ async function recoverBoxOfficeAttempt(){
 
 async function load(){
  const {data:{user}}=await sb.auth.getUser();
+ const auditOwner=user?.id===AUDIT_OWNER_ID;
+ $("#activity-log-link")?.classList.toggle("hidden",!auditOwner);
+ $("#activity-log")?.classList.toggle("hidden",!auditOwner);
  if(!user){$("#auth").classList.remove("hidden");$("#app").classList.add("hidden");return}
  const boot=await bootstrap();
  if(!boot.ok){$("#auth").classList.remove("hidden");$("#app").classList.add("hidden");message(boot.error?.message||"This account is not authorised as a Santa admin.");return}
