@@ -3,7 +3,7 @@ const $=s=>document.querySelector(s);
 const $$=s=>Array.from(document.querySelectorAll(s));
 const esc=v=>String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#039;"}[c]));
 let allBookings=[];
-let filterMode="all";
+let filterMode="upcoming";
 let filterDate=null;
 
 function message(t){$("#msg").textContent=t;$("#msg").classList.remove("hidden")}
@@ -156,6 +156,8 @@ function currentVisibleBookings(){
   else if(filterMode==="today"){const key=dateKey(new Date());bookings=bookings.filter(b=>dateKey(b.visit_starts_at)===key)}
   else if(filterMode==="tomorrow"){const d=new Date();d.setDate(d.getDate()+1);bookings=bookings.filter(b=>dateKey(b.visit_starts_at)===dateKey(d))}
   else if(filterMode==="date"&&filterDate) bookings=bookings.filter(b=>dateKey(b.visit_starts_at)===filterDate);
+  else if(filterMode==="upcoming") bookings=bookings.filter(b=>!b.visit_starts_at||new Date(b.visit_ends_at||b.visit_starts_at).getTime()>=Date.now());
+  else if(filterMode==="past") bookings=bookings.filter(b=>b.visit_starts_at&&new Date(b.visit_ends_at||b.visit_starts_at).getTime()<Date.now());
   return bookings;
 }
 function render(){
@@ -163,7 +165,7 @@ function render(){
   const session=nextSessionStart();
   const confirmed=bookings.filter(b=>!isCancelled(b));
   $("#booking-count").textContent=bookings.length+" booking"+(bookings.length===1?"":"s")+(confirmed.length!==bookings.length?" · "+confirmed.length+" active":"");
-  let title="All bookings";
+  let title=filterMode==="upcoming"?"Upcoming bookings":filterMode==="past"?"Past sessions · Archive":"All bookings";
   if(filterMode==="next") title=session===null?"No upcoming sessions":("Next session · "+formatDateTime(new Date(session)));
   if(filterMode==="today") title="Today · "+shortDate(new Date());
   if(filterMode==="tomorrow"){const d=new Date();d.setDate(d.getDate()+1);title="Tomorrow · "+shortDate(d)}
@@ -193,7 +195,7 @@ async function updateBookingField(id,field,value){
   render();
 }
 async function selectAllGroupBookings(){
-  if(filterMode==="all"||filterMode==="next"){alert("Choose a specific date using Today, Tomorrow or Choose date before selecting all group bookings. This prevents accidentally selecting bookings from multiple days.");return}
+  if(filterMode==="all"||filterMode==="next"||filterMode==="upcoming"||filterMode==="past"){alert("Choose a specific date using Today, Tomorrow or Choose date before selecting group bookings. This prevents accidentally selecting bookings from multiple days.");return}
   const visible=currentVisibleBookings();
   const candidates=visible.filter(b=>isGroupBooking(b)&&!isCancelled(b));
   if(!candidates.length){alert("There are no group bookings on this date.");return}
