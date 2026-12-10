@@ -276,9 +276,9 @@ function render(){
   $("#selection-title").textContent=" · "+title;
   $("#bookings").innerHTML=bookings.map(bookingCard).join("")||"<p>No bookings match this view.</p>";
   $$(".filter-buttons button").forEach(btn=>btn.classList.toggle("active",btn.dataset.filter===filterMode));
-  $("[data-attendee-adult]").forEach(btn=>btn.onclick=()=>setAttendeeType(btn.dataset.attendeeAdult,"adult"));
-  $("[data-attendee-child]").forEach(btn=>btn.onclick=()=>setAttendeeType(btn.dataset.attendeeChild,"child"));
-  $("[data-toggle-booking]").forEach(btn=>btn.onclick=()=>{const panel=$("#details-"+btn.dataset.toggleBooking);const opening=panel.classList.contains("hidden");panel.classList.toggle("hidden",!opening);btn.setAttribute("aria-expanded",String(opening));btn.textContent=opening?"Hide booking details −":"View booking details ＋"});
+  $$("[data-attendee-adult]").forEach(btn=>btn.onclick=()=>setAttendeeType(btn.dataset.attendeeAdult,"adult"));
+  $$("[data-attendee-child]").forEach(btn=>btn.onclick=()=>setAttendeeType(btn.dataset.attendeeChild,"child"));
+  $$("[data-toggle-booking]").forEach(btn=>btn.onclick=()=>{const panel=$("#details-"+btn.dataset.toggleBooking);const opening=panel.classList.contains("hidden");panel.classList.toggle("hidden",!opening);btn.setAttribute("aria-expanded",String(opening));btn.textContent=opening?"Hide booking details −":"View booking details ＋"});
   $$("[data-show-qr]").forEach(btn=>btn.onclick=()=>showFamilyQr(btn.dataset.showQr,null,"Original family booklet"));
   $$("[data-show-extra-qr]").forEach(btn=>btn.onclick=()=>showFamilyQr(btn.dataset.showExtraQr,btn.dataset.extraToken,"Additional Treats booklet"));
   $$("[data-add-extra-treats]").forEach(btn=>btn.onclick=()=>addExtraTreatsBooklet(btn.dataset.addExtraTreats));
