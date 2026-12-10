@@ -7,6 +7,62 @@ let allBookings=[];
 let filterMode="upcoming";
 let filterDate=null;
 
+
+const ATTENDEE_OVERRIDE_KEY = "hexhamSanta.attendeeClassification.v1";
+let attendeeOverrides = {};
+let ticketAdultEvidence = {};
+try { attendeeOverrides = JSON.parse(localStorage.getItem(ATTENDEE_OVERRIDE_KEY) || "{}") || {}; } catch { attendeeOverrides = {}; }
+async function loadTicketAdultEvidence() {
+  ticketAdultEvidence = {};
+  const {data,error} = await sb.from("ticket_tailor_webhook_events").select("payload");
+  if (error) { console.warn("Ticket Tailor classification evidence unavailable", error.message); return; }
+  for (const row of (data || [])) {
+    const payload = row.payload || {};
+    const tickets = Array.isArray(payload.issued_tickets) ? payload.issued_tickets : [];
+    const lines = Array.isArray(payload.line_items) ? payload.line_items : [];
+    for (const ticket of tickets) {
+      const line = lines.find(item => item.item_id && item.item_id === ticket.ticket_type_id);
+      const description = String(line?.description || ticket.description || "");
+      if (/additional\s+adult/i.test(description)) {
+        ticketAdultEvidence[ticket.id] = "Ticket Tailor line item: " + description;
+      }
+    }
+  }
+}
+function attendeeEvidence(child) {
+  if (/^Adult\s*[-–—]/i.test(String(child?.preferred_name || "").trim())) return "Attendee label explicitly starts with Adult -";
+  if (child?.ticket_tailor_ticket_id && ticketAdultEvidence[child.ticket_tailor_ticket_id]) return ticketAdultEvidence[child.ticket_tailor_ticket_id];
+  return null;
+}
+function attendeeType(child) {
+  if (Object.prototype.hasOwnProperty.call(attendeeOverrides, child.id)) return attendeeOverrides[child.id];
+  return attendeeEvidence(child) ? "needs_review" : "child";
+}
+function setAttendeeType(childId, type) {
+  const previous = attendeeOverrides[childId];
+  attendeeOverrides[childId] = type;
+  try { localStorage.setItem(ATTENDEE_OVERRIDE_KEY, JSON.stringify(attendeeOverrides)); }
+  catch { if (previous === undefined) delete attendeeOverrides[childId]; else attendeeOverrides[childId] = previous; alert("Browser storage is unavailable. This decision could not be saved."); return; }
+  render();
+}
+function childAttendees(booking) {
+  return (booking.santa_children || []).filter(child => attendeeType(child) !== "adult");
+}
+function attendeeReviewHtml(booking) {
+  const flagged = (booking.santa_children || []).filter(child => attendeeEvidence(child) || attendeeType(child) !== "child");
+  if (!flagged.length) return "";
+  return '<div class="attendee-review print-hide"><strong>Attendee classification review</strong><p class="muted">Decisions are saved only in this browser and are not shared with other administrators.</p>' +
+    flagged.map(child => {
+      const state = attendeeType(child);
+      const label = state === "adult" ? "Adult" : state === "child" ? "Kept as child" : "Needs review";
+      const reason = attendeeEvidence(child) || "Manually reviewed";
+      return '<div class="child-detail"><strong>' + esc(child.preferred_name || "Unnamed attendee") + '</strong> · ' + label +
+        '<div class="muted">' + esc(reason) + '</div>' +
+        '<button type="button" class="secondary" data-attendee-adult="' + esc(child.id) + '">Move to adults</button> ' +
+        '<button type="button" class="secondary" data-attendee-child="' + esc(child.id) + '">Keep as child</button></div>';
+    }).join("") + '</div>';
+}
+
 function message(t){$("#msg").textContent=t;$("#msg").classList.remove("hidden")}
 async function recordAdminActivity(eventType,summary,metadata={},actorId=null){
   try{
@@ -78,7 +134,7 @@ function isGroupBooking(b){
 }
 function isCancelled(b){return String(b.status||"confirmed").toLowerCase()==="cancelled"}
 function bookingCard(b){
-  const children=b.santa_children||[];
+  const children=childAttendees(b);
   const status=String(b.status||"confirmed").toLowerCase();
   const statusLabel=status==="cancelled"?"CANCELLED":"CONFIRMED";
   const statusClass=status==="cancelled"?"cancelled":"confirmed";
@@ -87,7 +143,7 @@ function bookingCard(b){
   const childHtml=children.length?children.map(c=>{
     const photo=c.photo_url?'<img class="child-photo" src="'+esc(c.photo_url)+'" alt="Photo of '+esc(c.preferred_name||"child")+'">':'<div class="child-photo-placeholder" aria-label="No photo added">🎅</div>';
     const photoActions='<div class="photo-actions print-hide"><button type="button" class="secondary" data-upload-photo="'+esc(c.id)+'">'+(c.photo_path?"Replace photo":"Add photo")+'</button>'+(c.photo_path?'<button type="button" class="secondary" data-remove-photo="'+esc(c.id)+'">Remove</button>':"")+'<input type="file" accept="image/jpeg,image/png,image/webp" data-photo-input="'+esc(c.id)+'" hidden></div>';
-    return '<div class="child"><div class="child-photo-row">'+photo+'<div><div class="child-head"><strong>🎅 '+esc(c.preferred_name||"Unnamed child")+'</strong>'+(c.age!=null?'<span>Age '+esc(c.age)+'</span>':"")+'</div><div class="child-detail"><strong>❤️ Loves:</strong> '+esc(c.interests||"Not provided")+'</div><div class="child-detail"><strong>💬 Santa should mention:</strong> '+esc(c.santa_notes||"Nothing noted")+'</div>'+photoActions+'</div></div></div>';
+    return '<div class="child"><div class="child-photo-row">'+photo+'<div><div class="child-head"><strong>🎅 '+esc(c.preferred_name||"Unnamed child")+'</strong>'+(attendeeType(c)==="needs_review"?' <span class="status cancelled">NEEDS REVIEW</span>':"")+(c.age!=null?'<span>Age '+esc(c.age)+'</span>':"")+'</div><div class="child-detail"><strong>❤️ Loves:</strong> '+esc(c.interests||"Not provided")+'</div><div class="child-detail"><strong>💬 Santa should mention:</strong> '+esc(c.santa_notes||"Nothing noted")+'</div>'+photoActions+'</div></div></div>';
   }).join(""):'<p class="muted">No child details recorded.</p>';
   const token=String(b.treat_booklet_id||"").trim();
   const url=token?"https://giftlocal.netlify.app/treats/"+encodeURIComponent(token):"";
@@ -97,7 +153,7 @@ function bookingCard(b){
   const groupSelectControl=isGroupBooking(b)&&!isCancelled(b)?'<label class="group-select"><input type="checkbox" data-group-select="'+esc(b.id)+'" '+(selected?"checked":"")+' > Include in group print list</label>':"";
   const checkinControl=!isCancelled(b)?'<label class="checkin-control"><input type="checkbox" data-checkin="'+esc(b.id)+'" '+(checkedIn?"checked":"")+' > Checked in</label>'+(checkedIn?'<span class="checkin-label">✓ Arrived</span>':""):"";
   const groupControls=groupSelectControl||checkinControl?'<div class="booking-actions print-hide">'+groupSelectControl+checkinControl+'</div>':"";
-  return '<article class="booking '+statusClass+(selected?' group-selected':'')+'" data-booking-card="'+esc(b.id)+'"><div class="booking-top"><div><div class="visit-time">'+esc(formatDateTime(b.visit_starts_at))+(isGroupBooking(b)?' <span class="muted" style="font-size:.8em">· GROUP</span>':' <span class="muted" style="font-size:.8em">· PRIVATE</span>')+'</div><div class="parent">'+esc(((b.parent_first_name||"")+" "+(b.parent_last_name||"")).trim()||"Parent name not provided")+'</div><div class="muted">'+esc(b.parent_email||"No email")+(b.parent_phone?" · "+esc(b.parent_phone):"")+'</div><div class="muted">'+(b.booking_source&&b.booking_source!=="online"?"Source: "+esc(b.booking_source.replaceAll("_"," "))+" · ":"")+(b.payment_method?"Payment: "+esc(b.payment_method.replaceAll("_"," ")):"")+'</div></div><span class="status '+statusClass+'">'+statusLabel+'</span></div>'+groupControls+'<button type="button" class="booking-toggle" aria-expanded="false" data-toggle-booking="'+esc(b.id)+'">View booking details ＋</button><div class="booking-details hidden" id="details-'+esc(b.id)+'"><h3>Visit details</h3><p><strong>Visit time:</strong> '+esc(formatDateTime(b.visit_starts_at))+'</p><p><strong>Visit type:</strong> '+(isGroupBooking(b)?"Group visit":"Private visit")+'</p><p><strong>Parent:</strong> '+esc(((b.parent_first_name||"")+" "+(b.parent_last_name||"")).trim()||"Not provided")+'</p><p><strong>Email:</strong> '+esc(b.parent_email||"Not provided")+'</p><p><strong>Phone:</strong> '+esc(b.parent_phone||"Not provided")+'</p><h3>Children and Santa notes</h3><div class="children">'+childHtml+'</div>'+treatsHtml+'</div></article>';
+  return '<article class="booking '+statusClass+(selected?' group-selected':'')+'" data-booking-card="'+esc(b.id)+'"><div class="booking-top"><div><div class="visit-time">'+esc(formatDateTime(b.visit_starts_at))+(isGroupBooking(b)?' <span class="muted" style="font-size:.8em">· GROUP</span>':' <span class="muted" style="font-size:.8em">· PRIVATE</span>')+'</div><div class="parent">'+esc(((b.parent_first_name||"")+" "+(b.parent_last_name||"")).trim()||"Parent name not provided")+'</div><div class="muted">'+esc(b.parent_email||"No email")+(b.parent_phone?" · "+esc(b.parent_phone):"")+'</div><div class="muted">'+(b.booking_source&&b.booking_source!=="online"?"Source: "+esc(b.booking_source.replaceAll("_"," "))+" · ":"")+(b.payment_method?"Payment: "+esc(b.payment_method.replaceAll("_"," ")):"")+'</div></div><span class="status '+statusClass+'">'+statusLabel+'</span></div>'+groupControls+'<button type="button" class="booking-toggle" aria-expanded="false" data-toggle-booking="'+esc(b.id)+'">View booking details ＋</button><div class="booking-details hidden" id="details-'+esc(b.id)+'"><h3>Visit details</h3><p><strong>Visit time:</strong> '+esc(formatDateTime(b.visit_starts_at))+'</p><p><strong>Visit type:</strong> '+(isGroupBooking(b)?"Group visit":"Private visit")+'</p><p><strong>Parent:</strong> '+esc(((b.parent_first_name||"")+" "+(b.parent_last_name||"")).trim()||"Not provided")+'</p><p><strong>Email:</strong> '+esc(b.parent_email||"Not provided")+'</p><p><strong>Phone:</strong> '+esc(b.parent_phone||"Not provided")+'</p><h3>Children and Santa notes</h3><div class="children">'+childHtml+'</div>'+attendeeReviewHtml(b)+treatsHtml+'</div></article>';
 }
 async function linkTreatsBooklet(bookingId){
   const booking=allBookings.find(b=>b.id===bookingId);
@@ -220,7 +276,9 @@ function render(){
   $("#selection-title").textContent=" · "+title;
   $("#bookings").innerHTML=bookings.map(bookingCard).join("")||"<p>No bookings match this view.</p>";
   $$(".filter-buttons button").forEach(btn=>btn.classList.toggle("active",btn.dataset.filter===filterMode));
-  $$("[data-toggle-booking]").forEach(btn=>btn.onclick=()=>{const panel=$("#details-"+btn.dataset.toggleBooking);const opening=panel.classList.contains("hidden");panel.classList.toggle("hidden",!opening);btn.setAttribute("aria-expanded",String(opening));btn.textContent=opening?"Hide booking details −":"View booking details ＋"});
+  $("[data-attendee-adult]").forEach(btn=>btn.onclick=()=>setAttendeeType(btn.dataset.attendeeAdult,"adult"));
+  $("[data-attendee-child]").forEach(btn=>btn.onclick=()=>setAttendeeType(btn.dataset.attendeeChild,"child"));
+  $("[data-toggle-booking]").forEach(btn=>btn.onclick=()=>{const panel=$("#details-"+btn.dataset.toggleBooking);const opening=panel.classList.contains("hidden");panel.classList.toggle("hidden",!opening);btn.setAttribute("aria-expanded",String(opening));btn.textContent=opening?"Hide booking details −":"View booking details ＋"});
   $$("[data-show-qr]").forEach(btn=>btn.onclick=()=>showFamilyQr(btn.dataset.showQr,null,"Original family booklet"));
   $$("[data-show-extra-qr]").forEach(btn=>btn.onclick=()=>showFamilyQr(btn.dataset.showExtraQr,btn.dataset.extraToken,"Additional Treats booklet"));
   $$("[data-add-extra-treats]").forEach(btn=>btn.onclick=()=>addExtraTreatsBooklet(btn.dataset.addExtraTreats));
@@ -263,8 +321,8 @@ async function clearGroupSelection(){
 function printSelectedGroup(){
   const selected=allBookings.filter(b=>b.group_print_selected&&!isCancelled(b)&&isGroupBooking(b)).sort((a,b)=>new Date(a.visit_starts_at)-new Date(b.visit_starts_at));
   if(!selected.length){alert("Select one or more group bookings first.");return}
-  void recordAdminActivity("group_print_briefing","Printed group visit briefing",{booking_count:selected.length,child_count:selected.reduce((n,b)=>n+(b.santa_children||[]).length,0)});
-  const children=selected.flatMap(b=>(b.santa_children||[]).map(c=>({booking:b,child:c})));
+  void recordAdminActivity("group_print_briefing","Printed group visit briefing",{booking_count:selected.length,child_count:selected.reduce((n,b)=>n+childAttendees(b).length,0)});
+  const children=selected.flatMap(b=>childAttendees(b).map(c=>({booking:b,child:c})));
   const childHtml=children.map(({booking:b,child:c})=>{
     const photo=c.photo_url?'<img src="'+esc(c.photo_url)+'" alt="Photo of '+esc(c.preferred_name||"child")+'">':'<div class="photo-empty">No photo</div>';
     return '<article class="child">'+photo+'<div><h3>'+esc(c.preferred_name||"Unnamed child")+(c.age!=null?' · Age '+esc(c.age):"")+'</h3><p class="meta">Family: '+esc(((b.parent_first_name||"")+" "+(b.parent_last_name||"")).trim()||"Not provided")+' · Booking '+esc(formatDateTime(b.visit_starts_at))+'</p><p><strong>Loves:</strong> '+esc(c.interests||"Not provided")+'</p><p><strong>Santa should mention:</strong> '+esc(c.santa_notes||"Nothing noted")+'</p></div></article>';
@@ -425,6 +483,7 @@ async function load(){
  const {data,error}=await sb.from("santa_bookings").select("*,santa_children(*)").order("visit_starts_at");
  if(error){$("#bookings").innerHTML="<p>"+esc(error.message)+"</p>";return}
  allBookings=data||[];
+ await loadTicketAdultEvidence();
  const {data:extraBooklets,error:extraError}=await sb.from("santa_booking_extra_treats_booklets").select("*");
  if(extraError)console.error("Could not load additional Treats booklets",extraError.message);
  const extrasByBooking=new Map();
@@ -524,7 +583,7 @@ function renderSessionPackList(){
   if(!host||!status)return;
   const groups=sessionPackGroups(date);
   host.innerHTML=groups.map((g,i)=>{
-    const childCount=g.bookings.reduce((n,b)=>n+(b.santa_children||[]).length,0);
+    const childCount=g.bookings.reduce((n,b)=>n+childAttendees(b).length,0);
     return '<div class="session-pack-item"><strong>'+esc(g.start.toLocaleTimeString("en-GB",{hour:"2-digit",minute:"2-digit"}))+' · '+esc(g.type)+'</strong><span>'+g.bookings.length+' families · '+childCount+' children</span><br><button type="button" data-print-session="'+i+'">Print this session</button></div>';
   }).join("")||'<p>No confirmed sessions found for this date.</p>';
   status.textContent=groups.length?groups.length+" session(s) ready to print.":"";
@@ -533,7 +592,7 @@ function renderSessionPackList(){
 function sessionSheetHtml(group,index,total,date){
   const families=group.bookings.map(b=>{
     const parent=((b.parent_first_name||"")+" "+(b.parent_last_name||"")).trim()||"Family name not provided";
-    const kids=(b.santa_children||[]).map(c=>{
+    const kids=childAttendees(b).map(c=>{
       return '<div class="kid"><div class="kid-info"><div class="kid-name">'+esc(c.preferred_name||"Name not provided")+(c.age!=null?' <span>Age '+esc(c.age)+'</span>':"")+'</div><div class="kid-detail"><b>Loves:</b> '+esc(c.interests||"Not provided")+'</div><div class="kid-detail"><b>Santa notes:</b> '+esc(c.santa_notes||"Nothing noted")+'</div></div></div>';
     }).join("");
     return '<section class="family">'+(kids||'<p>No child details recorded.</p>')+'<div class="booked-by">Booked by: '+esc(parent)+'</div></section>';
