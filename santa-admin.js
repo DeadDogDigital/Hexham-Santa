@@ -12,13 +12,13 @@ const LEGACY_ATTENDEE_OVERRIDE_KEY = "hexhamSanta.attendeeClassification.v1";
 let attendeeOverrides = {};
 let ticketAdultEvidence = {};
 let attendeeClassificationsReady = false;
-async function loadAttendeeClassifications(user) {
+async function loadAttendeeClassifications(user, validChildIds) {
   const legacy = (() => {
     try { return JSON.parse(localStorage.getItem(LEGACY_ATTENDEE_OVERRIDE_KEY) || "{}") || {}; }
     catch { return {}; }
   })();
   const legacyRows = Object.entries(legacy)
-    .filter(([childId, classification]) => childId && (classification === "adult" || classification === "child"))
+    .filter(([childId, classification]) => validChildIds.has(childId) && (classification === "adult" || classification === "child"))
     .map(([child_id, classification]) => ({
       child_id,
       classification,
@@ -32,8 +32,8 @@ async function loadAttendeeClassifications(user) {
       console.error("Could not migrate existing browser attendee decisions", migrationError.message);
       return false;
     }
-    try { localStorage.removeItem(LEGACY_ATTENDEE_OVERRIDE_KEY); } catch {}
   }
+  try { localStorage.removeItem(LEGACY_ATTENDEE_OVERRIDE_KEY); } catch {}
   const {data,error} = await sb.from("santa_attendee_classifications").select("child_id,classification");
   if (error) {
     console.error("Could not load shared attendee classifications", error.message);
@@ -530,7 +530,8 @@ async function load(){
  const {data,error}=await sb.from("santa_bookings").select("*,santa_children(*)").order("visit_starts_at");
  if(error){$("#bookings").innerHTML="<p>"+esc(error.message)+"</p>";return}
  allBookings=data||[];
- if (!(await loadAttendeeClassifications(user))) {
+ const validChildIds = new Set(allBookings.flatMap(booking => (booking.santa_children || []).map(child => child.id)));
+ if (!(await loadAttendeeClassifications(user, validChildIds))) {
    $("#bookings").innerHTML="<p>Shared attendee classifications could not be loaded. Please refresh or contact the system administrator before printing.</p>";
    alert("Shared attendee classifications could not be loaded. No print sheets should be produced until the dashboard is refreshed and the shared decisions load successfully.");
    return;
