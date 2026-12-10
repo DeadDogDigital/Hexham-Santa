@@ -180,7 +180,6 @@ export default async request => {
       method: "POST",
       body: JSON.stringify(payload.children.map((child, i) => ({
         booking_id: bookingRow.id, ticket_tailor_ticket_id: issued[i].id,
-        ticket_tailor_ticket_type_id: ticketTypeId, attendee_type: "child", attendee_type_source: "box_office",
         preferred_name: child.preferred_name, age: detailsMode === "email" ? null : child.age, interests: child.interests || null, santa_notes: child.santa_notes || null
       })))
     });

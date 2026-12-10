@@ -1,5 +1,4 @@
 import crypto from "node:crypto";
-import { classifyTicketAttendee } from "./attendee-classification.mjs";
 
 const json=(body,status=200)=>new Response(JSON.stringify(body),{status,headers:{"content-type":"application/json"}});
 
@@ -122,13 +121,9 @@ export default async (req)=>{
       const children=(order.issued_tickets||[]).map(t=>{
         const qs=questions(t.custom_questions||[]);
         const ageAnswer=answer(qs,["child's age","child age","age"]);
-        const attendeeType=classifyTicketAttendee(order,t);
         return {
           booking_id:bookingId,
           ticket_tailor_ticket_id:t.id||null,
-          ticket_tailor_ticket_type_id:t.ticket_type_id||null,
-          attendee_type:attendeeType,
-          attendee_type_source:"ticket_tailor",
           preferred_name:text(t.first_name||t.name||answer(qs,["child's preferred name","child preferred name","child first name"])),
           age:Number.isFinite(Number(ageAnswer))?Number(ageAnswer):null,
           interests:answer(qs,["things they love","child interests","interests"]),
