@@ -10,11 +10,29 @@ let filterDate=null;
 
 const ATTENDEE_OVERRIDE_KEY = "hexhamSanta.attendeeClassification.v1";
 let attendeeOverrides = {};
+let ticketAdultEvidence = {};
 try { attendeeOverrides = JSON.parse(localStorage.getItem(ATTENDEE_OVERRIDE_KEY) || "{}") || {}; } catch { attendeeOverrides = {}; }
+async function loadTicketAdultEvidence() {
+  ticketAdultEvidence = {};
+  const {data,error} = await sb.from("ticket_tailor_webhook_events").select("payload");
+  if (error) { console.warn("Ticket Tailor classification evidence unavailable", error.message); return; }
+  for (const row of (data || [])) {
+    const payload = row.payload || {};
+    const tickets = Array.isArray(payload.issued_tickets) ? payload.issued_tickets : [];
+    const lines = Array.isArray(payload.line_items) ? payload.line_items : [];
+    for (const ticket of tickets) {
+      const line = lines.find(item => item.item_id && item.item_id === ticket.ticket_type_id);
+      const description = String(line?.description || ticket.description || "");
+      if (/additional\\s+adult/i.test(description)) {
+        ticketAdultEvidence[ticket.id] = "Ticket Tailor line item: " + description;
+      }
+    }
+  }
+}
 function attendeeEvidence(child) {
-  return /^Adult\\s*[-–—]/i.test(String(child?.preferred_name || "").trim())
-    ? "Ticket attendee label explicitly starts with Adult -"
-    : null;
+  if (/^Adult\\s*[-–—]/i.test(String(child?.preferred_name || "").trim())) return "Attendee label explicitly starts with Adult -";
+  if (child?.ticket_tailor_ticket_id && ticketAdultEvidence[child.ticket_tailor_ticket_id]) return ticketAdultEvidence[child.ticket_tailor_ticket_id];
+  return null;
 }
 function attendeeType(child) {
   if (Object.prototype.hasOwnProperty.call(attendeeOverrides, child.id)) return attendeeOverrides[child.id];
@@ -465,6 +483,7 @@ async function load(){
  const {data,error}=await sb.from("santa_bookings").select("*,santa_children(*)").order("visit_starts_at");
  if(error){$("#bookings").innerHTML="<p>"+esc(error.message)+"</p>";return}
  allBookings=data||[];
+ await loadTicketAdultEvidence();
  const {data:extraBooklets,error:extraError}=await sb.from("santa_booking_extra_treats_booklets").select("*");
  if(extraError)console.error("Could not load additional Treats booklets",extraError.message);
  const extrasByBooking=new Map();
