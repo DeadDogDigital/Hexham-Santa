@@ -23,14 +23,14 @@ async function loadTicketAdultEvidence() {
     for (const ticket of tickets) {
       const line = lines.find(item => item.item_id && item.item_id === ticket.ticket_type_id);
       const description = String(line?.description || ticket.description || "");
-      if (/additional\\s+adult/i.test(description)) {
+      if (/additional\s+adult/i.test(description)) {
         ticketAdultEvidence[ticket.id] = "Ticket Tailor line item: " + description;
       }
     }
   }
 }
 function attendeeEvidence(child) {
-  if (/^Adult\\s*[-–—]/i.test(String(child?.preferred_name || "").trim())) return "Attendee label explicitly starts with Adult -";
+  if (/^Adult\s*[-–—]/i.test(String(child?.preferred_name || "").trim())) return "Attendee label explicitly starts with Adult -";
   if (child?.ticket_tailor_ticket_id && ticketAdultEvidence[child.ticket_tailor_ticket_id]) return ticketAdultEvidence[child.ticket_tailor_ticket_id];
   return null;
 }
