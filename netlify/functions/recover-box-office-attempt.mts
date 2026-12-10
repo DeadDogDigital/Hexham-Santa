@@ -77,7 +77,7 @@ export default async req=>{
   const childRows=await db("santa_children?select=id,ticket_tailor_ticket_id&booking_id=eq."+encodeURIComponent(bookingId));
   const savedTicketIds=new Set(childRows.map(row=>row.ticket_tailor_ticket_id).filter(Boolean));
   const missingChildren=p.children.map((child,i)=>({child,ticket:issued[i]})).filter(({ticket})=>!savedTicketIds.has(ticket.id));
-  if(missingChildren.length)await db("santa_children",{method:"POST",body:JSON.stringify(missingChildren.map(({child,ticket})=>({booking_id:bookingId,ticket_tailor_ticket_id:ticket.id,preferred_name:child.preferred_name,age:child.age,interests:child.interests||null,santa_notes:child.santa_notes||null})))});
+  if(missingChildren.length)await db("santa_children",{method:"POST",body:JSON.stringify(missingChildren.map(({child,ticket})=>({booking_id:bookingId,ticket_tailor_ticket_id:ticket.id,ticket_tailor_ticket_type_id:p.ticket_type_id,attendee_type:"child",attendee_type_source:"box_office",preferred_name:child.preferred_name,age:child.age,interests:child.interests||null,santa_notes:child.santa_notes||null})))});
   const bookingRows=await db("santa_bookings?select=visit_starts_at,child_info_request_status,treat_booklet_id,provisioning_status&id=eq."+encodeURIComponent(bookingId)+"&limit=1");
   const booking=bookingRows[0];
   const bookletReady=Boolean(booking?.treat_booklet_id)&&booking?.provisioning_status==="complete";
