@@ -44,19 +44,19 @@ async function handle(req){
   if(!booking)return json({error:"We couldn't find a booking matching those details."},404);
   if(String(booking.status||"").toLowerCase()==="cancelled")return json({error:"This booking has been cancelled."},400);
   if(body.action==="lookup"){
-    const children=await db("santa_children?select=id,preferred_name,age,interests,santa_notes&booking_id=eq."+encodeURIComponent(booking.id)+"&order=created_at.asc");
+    const children=await db("santa_children?select=id,preferred_name,age,interests,santa_notes&attendee_type=eq.child&booking_id=eq."+encodeURIComponent(booking.id)+"&order=created_at.asc");
     return json({locked:tooLate(booking.visit_starts_at),booking:{visit_starts_at:booking.visit_starts_at,children}});
   }
   if(body.action==="update"){
     if(tooLate(booking.visit_starts_at))return json({error:"Updates are closed because your visit is within 36 hours."},403);
     if(!Array.isArray(body.updates)||body.updates.length>20)return json({error:"Invalid update request."},400);
-    const children=(await db("santa_children?select=id&booking_id=eq."+encodeURIComponent(booking.id)))||[];
+    const children=(await db("santa_children?select=id&attendee_type=eq.child&booking_id=eq."+encodeURIComponent(booking.id)))||[];
     const allowed=new Set(children.map(c=>c.id));
     for(const item of body.updates){
       if(!allowed.has(item.id))return json({error:"Invalid child selection."},400);
       const interests=clean(item.interests),notes=clean(item.santa_notes);
       if(interests.length>1000||notes.length>1000)return json({error:"One of the fields is too long."},400);
-      await db("santa_children?id=eq."+encodeURIComponent(item.id)+"&booking_id=eq."+encodeURIComponent(booking.id),{method:"PATCH",body:JSON.stringify({interests:interests||null,santa_notes:notes||null,updated_at:new Date().toISOString()})});
+      await db("santa_children?id=eq."+encodeURIComponent(item.id)+"&attendee_type=eq.child&booking_id=eq."+encodeURIComponent(booking.id),{method:"PATCH",body:JSON.stringify({interests:interests||null,santa_notes:notes||null,updated_at:new Date().toISOString()})});
     }
     return json({ok:true});
   }
