@@ -253,7 +253,8 @@ function render(){
   $$("[data-checkin]").forEach(input=>input.onchange=()=>updateBookingField(input.dataset.checkin,"checked_in_at",input.checked?new Date().toISOString():null));
   $$("[data-upload-photo]").forEach(btn=>btn.onclick=()=>{const input=$('[data-photo-input="'+btn.dataset.uploadPhoto+'"]');if(input)input.click()});
   $$("[data-photo-input]").forEach(input=>input.onchange=()=>{const file=input.files&&input.files[0];if(file)uploadChildPhoto(input.dataset.photoInput,file)});
-  $$("[data-remove-photo]").forEach(btn=>btn.onclick=()=>removeChildPhoto(btn.dataset.removePhoto));
+  $("[data-remove-photo]").forEach(btn=>btn.onclick=()=>removeChildPhoto(btn.dataset.removePhoto));
+  $("[data-attendee-type]").forEach(input=>input.onchange=()=>updateAttendeeType(input.dataset.attendeeType,input.value));
   const selected=allBookings.filter(b=>b.group_print_selected&&!isCancelled(b)&&isGroupBooking(b));
   $("#group-selection-count").textContent=selected.length+" selected";
   document.title="Hexham Santa — "+title;
@@ -287,8 +288,8 @@ async function clearGroupSelection(){
 function printSelectedGroup(){
   const selected=allBookings.filter(b=>b.group_print_selected&&!isCancelled(b)&&isGroupBooking(b)).sort((a,b)=>new Date(a.visit_starts_at)-new Date(b.visit_starts_at));
   if(!selected.length){alert("Select one or more group bookings first.");return}
-  void recordAdminActivity("group_print_briefing","Printed group visit briefing",{booking_count:selected.length,child_count:selected.reduce((n,b)=>n+(b.santa_children||[]).length,0)});
-  const children=selected.flatMap(b=>(b.santa_children||[]).map(c=>({booking:b,child:c})));
+  void recordAdminActivity("group_print_briefing","Printed group visit briefing",{booking_count:selected.length,child_count:selected.reduce((n,b)=>n+(b.santa_children||[]).filter(isChildAttendee).length,0)});
+  const children=selected.flatMap(b=>(b.santa_children||[]).filter(isChildAttendee).map(c=>({booking:b,child:c})));
   const childHtml=children.map(({booking:b,child:c})=>{
     const photo=c.photo_url?'<img src="'+esc(c.photo_url)+'" alt="Photo of '+esc(c.preferred_name||"child")+'">':'<div class="photo-empty">No photo</div>';
     return '<article class="child">'+photo+'<div><h3>'+esc(c.preferred_name||"Unnamed child")+(c.age!=null?' · Age '+esc(c.age):"")+'</h3><p class="meta">Family: '+esc(((b.parent_first_name||"")+" "+(b.parent_last_name||"")).trim()||"Not provided")+' · Booking '+esc(formatDateTime(b.visit_starts_at))+'</p><p><strong>Loves:</strong> '+esc(c.interests||"Not provided")+'</p><p><strong>Santa should mention:</strong> '+esc(c.santa_notes||"Nothing noted")+'</p></div></article>';
@@ -548,7 +549,7 @@ function renderSessionPackList(){
   if(!host||!status)return;
   const groups=sessionPackGroups(date);
   host.innerHTML=groups.map((g,i)=>{
-    const childCount=g.bookings.reduce((n,b)=>n+(b.santa_children||[]).length,0);
+    const childCount=g.bookings.reduce((n,b)=>n+(b.santa_children||[]).filter(isChildAttendee).length,0);
     return '<div class="session-pack-item"><strong>'+esc(g.start.toLocaleTimeString("en-GB",{hour:"2-digit",minute:"2-digit"}))+' · '+esc(g.type)+'</strong><span>'+g.bookings.length+' families · '+childCount+' children</span><br><button type="button" data-print-session="'+i+'">Print this session</button></div>';
   }).join("")||'<p>No confirmed sessions found for this date.</p>';
   status.textContent=groups.length?groups.length+" session(s) ready to print.":"";
@@ -557,7 +558,7 @@ function renderSessionPackList(){
 function sessionSheetHtml(group,index,total,date){
   const families=group.bookings.map(b=>{
     const parent=((b.parent_first_name||"")+" "+(b.parent_last_name||"")).trim()||"Family name not provided";
-    const kids=(b.santa_children||[]).map(c=>{
+    const kids=(b.santa_children||[]).filter(isChildAttendee).map(c=>{
       return '<div class="kid"><div class="kid-info"><div class="kid-name">'+esc(c.preferred_name||"Name not provided")+(c.age!=null?' <span>Age '+esc(c.age)+'</span>':"")+'</div><div class="kid-detail"><b>Loves:</b> '+esc(c.interests||"Not provided")+'</div><div class="kid-detail"><b>Santa notes:</b> '+esc(c.santa_notes||"Nothing noted")+'</div></div></div>';
     }).join("");
     return '<section class="family">'+(kids||'<p>No child details recorded.</p>')+'<div class="booked-by">Booked by: '+esc(parent)+'</div></section>';
