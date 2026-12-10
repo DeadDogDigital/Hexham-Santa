@@ -8,10 +8,41 @@ let filterMode="upcoming";
 let filterDate=null;
 
 
-const ATTENDEE_OVERRIDE_KEY = "hexhamSanta.attendeeClassification.v1";
+const LEGACY_ATTENDEE_OVERRIDE_KEY = "hexhamSanta.attendeeClassification.v1";
 let attendeeOverrides = {};
 let ticketAdultEvidence = {};
-try { attendeeOverrides = JSON.parse(localStorage.getItem(ATTENDEE_OVERRIDE_KEY) || "{}") || {}; } catch { attendeeOverrides = {}; }
+let attendeeClassificationsReady = false;
+async function loadAttendeeClassifications(user, validChildIds) {
+  const legacy = (() => {
+    try { return JSON.parse(localStorage.getItem(LEGACY_ATTENDEE_OVERRIDE_KEY) || "{}") || {}; }
+    catch { return {}; }
+  })();
+  const legacyRows = Object.entries(legacy)
+    .filter(([childId, classification]) => validChildIds.has(childId) && (classification === "adult" || classification === "child"))
+    .map(([child_id, classification]) => ({
+      child_id,
+      classification,
+      reviewed_by: user.id,
+      reviewed_at: new Date().toISOString()
+    }));
+  if (legacyRows.length) {
+    const {error: migrationError} = await sb.from("santa_attendee_classifications")
+      .upsert(legacyRows, {onConflict: "child_id", ignoreDuplicates: true});
+    if (migrationError) {
+      console.error("Could not migrate existing browser attendee decisions", migrationError.message);
+      return false;
+    }
+  }
+  try { localStorage.removeItem(LEGACY_ATTENDEE_OVERRIDE_KEY); } catch {}
+  const {data,error} = await sb.from("santa_attendee_classifications").select("child_id,classification");
+  if (error) {
+    console.error("Could not load shared attendee classifications", error.message);
+    return false;
+  }
+  attendeeOverrides = Object.fromEntries((data || []).map(row => [row.child_id, row.classification]));
+  attendeeClassificationsReady = true;
+  return true;
+}
 async function loadTicketAdultEvidence() {
   ticketAdultEvidence = {};
   const {data,error} = await sb.from("ticket_tailor_webhook_events").select("payload");
@@ -38,11 +69,27 @@ function attendeeType(child) {
   if (Object.prototype.hasOwnProperty.call(attendeeOverrides, child.id)) return attendeeOverrides[child.id];
   return attendeeEvidence(child) ? "needs_review" : "child";
 }
-function setAttendeeType(childId, type) {
-  const previous = attendeeOverrides[childId];
+async function setAttendeeType(childId, type) {
+  if (!attendeeClassificationsReady || (type !== "adult" && type !== "child")) {
+    alert("Shared attendee classifications are not ready. Please refresh and try again.");
+    return;
+  }
+  const {data:{user},error:userError} = await sb.auth.getUser();
+  if (userError || !user) {
+    alert("Your admin session could not be confirmed. Please sign in again.");
+    return;
+  }
+  const {error} = await sb.from("santa_attendee_classifications").upsert({
+    child_id: childId,
+    classification: type,
+    reviewed_by: user.id,
+    reviewed_at: new Date().toISOString()
+  }, {onConflict: "child_id"});
+  if (error) {
+    alert("Couldn't save the shared attendee decision: " + error.message);
+    return;
+  }
   attendeeOverrides[childId] = type;
-  try { localStorage.setItem(ATTENDEE_OVERRIDE_KEY, JSON.stringify(attendeeOverrides)); }
-  catch { if (previous === undefined) delete attendeeOverrides[childId]; else attendeeOverrides[childId] = previous; alert("Browser storage is unavailable. This decision could not be saved."); return; }
   render();
 }
 function childAttendees(booking) {
@@ -51,7 +98,7 @@ function childAttendees(booking) {
 function attendeeReviewHtml(booking) {
   const flagged = (booking.santa_children || []).filter(child => attendeeEvidence(child) || attendeeType(child) !== "child");
   if (!flagged.length) return "";
-  return '<div class="attendee-review print-hide"><strong>Attendee classification review</strong><p class="muted">Decisions are saved only in this browser and are not shared with other administrators.</p>' +
+  return '<div class="attendee-review print-hide"><strong>Attendee classification review</strong><p class="muted">Decisions are saved centrally and shared with all Santa administrators.</p>' +
     flagged.map(child => {
       const state = attendeeType(child);
       const label = state === "adult" ? "Adult" : state === "child" ? "Kept as child" : "Needs review";
@@ -483,6 +530,12 @@ async function load(){
  const {data,error}=await sb.from("santa_bookings").select("*,santa_children(*)").order("visit_starts_at");
  if(error){$("#bookings").innerHTML="<p>"+esc(error.message)+"</p>";return}
  allBookings=data||[];
+ const validChildIds = new Set(allBookings.flatMap(booking => (booking.santa_children || []).map(child => child.id)));
+ if (!(await loadAttendeeClassifications(user, validChildIds))) {
+   $("#bookings").innerHTML="<p>Shared attendee classifications could not be loaded. Please refresh or contact the system administrator before printing.</p>";
+   alert("Shared attendee classifications could not be loaded. No print sheets should be produced until the dashboard is refreshed and the shared decisions load successfully.");
+   return;
+ }
  await loadTicketAdultEvidence();
  const {data:extraBooklets,error:extraError}=await sb.from("santa_booking_extra_treats_booklets").select("*");
  if(extraError)console.error("Could not load additional Treats booklets",extraError.message);
