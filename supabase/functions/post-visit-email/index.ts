@@ -5,7 +5,7 @@ const validEmail=(s:string|null)=>!!s&&/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s.trim(
 const family=(b:any)=>[b.parent_first_name,b.parent_last_name].filter(Boolean).join(" ").trim();
 const today=()=>new Intl.DateTimeFormat("en-CA",{timeZone:"Europe/London",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
 const dateOf=(value:string)=>new Intl.DateTimeFormat("en-CA",{timeZone:"Europe/London",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date(value));
-const validDate=(value:unknown)=>typeof value==="string"&&/^\\d{4}-\\d{2}-\\d{2}$/.test(value)&&!Number.isNaN(Date.parse(value+"T12:00:00Z"));
+const validDate=(value:unknown)=>typeof value==="string"&&/^\d{4}-\d{2}-\d{2}$/.test(value)&&!Number.isNaN(Date.parse(value+"T12:00:00Z"));
 const eligible=(b:any,books:any[],visitDate:string)=>String(b.status||"").toLowerCase()==="confirmed"&&!!b.checked_in_at&&validEmail(b.parent_email)&&!!b.visit_starts_at&&visitDate===dateOf(b.visit_starts_at)&&books.length>0;
 const cleanBooks=(b:any,extra:any[])=>[{label:"Your family booklet",token:b.treat_booklet_id},...extra.map((x:any,i:number)=>({label:String(x.label||("Additional booklet "+(i+1))),token:x.treat_booklet_id}))].filter(x=>typeof x.token==="string"&&x.token.trim()).map(x=>({label:x.label,token:x.token.trim()}));
 Deno.serve(async(req:Request)=>{
