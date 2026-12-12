@@ -3,10 +3,10 @@ const cors = {"Access-Control-Allow-Origin":"https://hexhamsanta.co.uk","Access-
 const json=(v:unknown,s=200)=>new Response(JSON.stringify(v),{status:s,headers:{...cors,"Content-Type":"application/json"}});
 const validEmail=(s:string|null)=>!!s&&/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s.trim());
 const family=(b:any)=>[b.parent_first_name,b.parent_last_name].filter(Boolean).join(" ").trim();
-const today=()=>new Intl.DateTimeFormat("en-CA",{timeZone:"Europe/London",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
-const dateOf=(value:string)=>new Intl.DateTimeFormat("en-CA",{timeZone:"Europe/London",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date(value));
-const validDate=(value:unknown)=>typeof value==="string"&&/^\d{4}-\d{2}-\d{2}$/.test(value)&&!Number.isNaN(Date.parse(value+"T12:00:00Z"));
-const eligible=(b:any,books:any[],visitDate:string)=>String(b.status||"").toLowerCase()==="confirmed"&&!!b.checked_in_at&&validEmail(b.parent_email)&&!!b.visit_starts_at&&visitDate===dateOf(b.visit_starts_at)&&books.length>0;
+const dateKey=(v:any)=>{const p=new Intl.DateTimeFormat("en-GB",{timeZone:"Europe/London",year:"numeric",month:"2-digit",day:"2-digit"}).formatToParts(new Date(v));const x=Object.fromEntries(p.map(z=>[z.type,z.value]));return `${x.year}-${x.month}-${x.day}`;};
+const today=()=>dateKey(new Date());
+const validDate=(v:any)=>typeof v==="string"&&/^\d{4}-\d{2}-\d{2}$/.test(v)&&!Number.isNaN(Date.parse(v+"T12:00:00Z"));
+const eligible=(b:any,books:any[],day:string)=>String(b.status||"").toLowerCase()==="confirmed"&&!!b.checked_in_at&&validEmail(b.parent_email)&&!!b.visit_starts_at&&day===dateKey(b.visit_starts_at)&&books.length>0;
 const cleanBooks=(b:any,extra:any[])=>[{label:"Your family booklet",token:b.treat_booklet_id},...extra.map((x:any,i:number)=>({label:String(x.label||("Additional booklet "+(i+1))),token:x.treat_booklet_id}))].filter(x=>typeof x.token==="string"&&x.token.trim()).map(x=>({label:x.label,token:x.token.trim()}));
 Deno.serve(async(req:Request)=>{
  if(req.method==="OPTIONS")return new Response("ok",{headers:cors});
@@ -18,41 +18,34 @@ Deno.serve(async(req:Request)=>{
   const {data:u,error:ue}=await userClient.auth.getUser(auth.slice(7));if(ue||!u.user)return json({error:"Session expired"},401);
   const admin=createClient(url,service,{auth:{persistSession:false,autoRefreshToken:false}});
   const {data:adm}=await admin.from("santa_admins").select("user_id").eq("user_id",u.user.id).maybeSingle();if(!adm)return json({error:"Not authorised"},403);
-  const load=async(id?:string,visitDate=today())=>{
+  const load=async(id?:string,day=today())=>{
    let q=admin.from("santa_bookings").select("id,status,parent_first_name,parent_last_name,parent_email,visit_starts_at,checked_in_at,treat_booklet_id").order("visit_starts_at");
    if(id)q=q.eq("id",id);
    const {data,error}=await q;if(error)throw error;
    const ids=(data||[]).map((x:any)=>x.id);let extras:any[]=[];
    if(ids.length){const {data:d,error:e}=await admin.from("santa_booking_extra_treats_booklets").select("id,booking_id,treat_booklet_id,label").in("booking_id",ids);if(e)throw e;extras=d||[];}
-   return (data||[]).map((b:any)=>{const books=cleanBooks(b,extras.filter((x:any)=>x.booking_id===b.id));return {...b,booklets:books,eligible:eligible(b,books,visitDate)};});
+   return (data||[]).map((b:any)=>{const books=cleanBooks(b,extras.filter((x:any)=>x.booking_id===b.id));return {...b,booklets:books,eligible:eligible(b,books,day)};});
   };
   const body=req.method==="POST"?await req.json():{};
   if(req.method==="GET"||body.action==="list"){
-   const params=new URL(req.url).searchParams;const day=String(body.visitDate||params.get("date")||today());
-   if(!validDate(day))return json({error:"Choose a valid visit date."},400);
-   const rows=await load(undefined,day);const todayRows=rows.filter((b:any)=>dateOf(b.visit_starts_at)===day);
-   const {data:batch,error:batchError}=await admin.from("santa_email_batches").select("id").eq("email_type","post_visit").eq("visit_date",day).eq("lead_days",0).maybeSingle();if(batchError)throw batchError;
+   const requested=new URL(req.url).searchParams.get("date")||today();if(!validDate(requested))return json({error:"Choose a valid visit date."},400);const day=requested;const rows=await load(undefined,day);const todayRows=rows.filter((b:any)=>b.visit_starts_at&&dateKey(b.visit_starts_at)===day);
+   const {data:batch}=await admin.from("santa_email_batches").select("id").eq("email_type","post_visit").eq("visit_date",day).eq("lead_days",0).maybeSingle();
    let approvals:any[]=[];let logs:any[]=[];
-   if(batch){
-    const {data:a,error:ae}=await admin.from("santa_email_approvals").select("booking_id,approved,approved_at").eq("batch_id",batch.id);if(ae)throw ae;approvals=a||[];
-    const {data:s,error:se}=await admin.from("santa_email_send_log").select("booking_id,status,sent_at,failed_at,error_code,error_message,started_at,provider_message_id").eq("batch_id",batch.id).eq("email_type","post_visit");if(se)throw se;logs=s||[];
-   }
-   return json({date:day,bookings:todayRows.map((b:any)=>{
-    const approval=approvals.find((a:any)=>a.booking_id===b.id);const send=logs.find((s:any)=>s.booking_id===b.id);
-    return {...b,approved:!!approval?.approved,approved_at:approval?.approved_at||null,send_status:send?.status||null,sent:send?.status==="sent",sent_at:send?.sent_at||null,failed_at:send?.failed_at||null,error_code:send?.error_code||null,error_message:send?.error_message||null,send_started_at:send?.started_at||null,provider_message_id:send?.provider_message_id||null};
-   })});
+   if(batch){const {data:a,error:ae}=await admin.from("santa_email_approvals").select("booking_id,approved,approved_at,child_snapshot").eq("batch_id",batch.id);if(ae)throw ae;approvals=a||[];const {data:s,error:se}=await admin.from("santa_email_send_log").select("booking_id,status,sent_at,failed_at,error_code,error_message,started_at,provider_message_id").eq("batch_id",batch.id).eq("email_type","post_visit");if(se)throw se;logs=s||[];}
+   return json({date:day,bookings:todayRows.map((b:any)=>{const approval=approvals.find((a:any)=>a.booking_id===b.id);const send=logs.find((s:any)=>s.booking_id===b.id);return {...b,approved:!!approval?.approved,approved_at:approval?.approved_at||null,send_status:send?.status||null,sent:send?.status==="sent",sent_at:send?.sent_at||null,failed_at:send?.failed_at||null,error_code:send?.error_code||null,error_message:send?.error_message||null,send_started_at:send?.started_at||null,provider_message_id:send?.provider_message_id||null};})});
   }
   if(body.action==="approve"){
    const id=String(body.bookingId||"");const day=String(body.visitDate||"");if(!validDate(day))return json({error:"Choose a valid visit date."},400);const rows=await load(id,day);const b=rows[0];if(!b)return json({error:"Booking not found"},404);
    if(!b.eligible)return json({error:"Only checked-in families with a valid email and booklet link can be approved."},409);
    const {data:existingSend,error:sendCheckError}=await admin.from("santa_email_send_log").select("id,status").eq("booking_id",b.id).eq("email_type","post_visit").limit(1);if(sendCheckError)throw sendCheckError;if(existingSend?.length)return json({error:"A send attempt already exists for this family. Refresh the list and check its delivery status."},409);
+   
    const {data:batch,error:be}=await admin.from("santa_email_batches").upsert({email_type:"post_visit",visit_date:day,lead_days:0,status:"review",updated_at:new Date().toISOString()},{onConflict:"email_type,visit_date,lead_days"}).select("id").single();if(be)throw be;
    const snapshot={booklets:b.booklets};
    const {error:e}=await admin.from("santa_email_approvals").upsert({batch_id:batch.id,booking_id:b.id,recipient_email:b.parent_email.trim(),recipient_name:family(b),visit_starts_at:b.visit_starts_at,child_snapshot:snapshot,approved:body.approved===true,approved_by:body.approved===true?u.user.id:null,approved_at:body.approved===true?new Date().toISOString():null,updated_at:new Date().toISOString()},{onConflict:"batch_id,booking_id"});if(e)throw e;
    return json({ok:true,approved:body.approved===true});
   }
   if(body.action==="reset"){
-   const day=String(body.visitDate||"");if(!validDate(day))return json({error:"Choose a valid visit date."},400);const {data:batch,error:batchError}=await admin.from("santa_email_batches").select("id").eq("email_type","post_visit").eq("visit_date",day).eq("lead_days",0).maybeSingle();if(batchError)throw batchError;if(!batch)return json({ok:true,reset:0});
+   const day=String(body.visitDate||"");if(!validDate(day))return json({error:"Choose a valid visit date."},400);const {data:batch}=await admin.from("santa_email_batches").select("id").eq("email_type","post_visit").eq("visit_date",day).eq("lead_days",0).maybeSingle();if(!batch)return json({ok:true,reset:0});
    const {data:rows,error}=await admin.from("santa_email_approvals").select("id,booking_id").eq("batch_id",batch.id).eq("approved",true);if(error)throw error;
    const {data:sendRows,error:sendError}=await admin.from("santa_email_send_log").select("booking_id").eq("batch_id",batch.id).eq("email_type","post_visit");if(sendError)throw sendError;const attempted=new Set((sendRows||[]).map((x:any)=>x.booking_id));
    const ids=(rows||[]).filter((x:any)=>!attempted.has(x.booking_id)).map((x:any)=>x.id);if(ids.length){const {error:e}=await admin.from("santa_email_approvals").update({approved:false,approved_by:null,approved_at:null,updated_at:new Date().toISOString()}).in("id",ids);if(e)throw e;}
