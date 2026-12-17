@@ -1,3 +1,7 @@
 # Temporary branded route for Santa family booklet links.
-# Keep GiftLocal hosted independently; proxy only the booklet path.
+# GiftLocal remains independently hosted; proxy only the booklet app routes and dependencies.
 /treats/* https://giftlocal.netlify.app/treats/:splat 200
+/style.css https://giftlocal.netlify.app/style.css 200
+/app.js https://giftlocal.netlify.app/app.js 200
+/business.html https://giftlocal.netlify.app/business.html 200
+/.netlify/functions/* https://giftlocal.netlify.app/.netlify/functions/:splat 200
