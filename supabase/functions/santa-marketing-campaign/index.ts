@@ -27,7 +27,7 @@ Deno.serve(async(req:Request)=>{
   const {data:adm}=await admin.from("santa_admins").select("user_id").eq("user_id",u.user.id).maybeSingle();if(!adm)return json({error:"Not authorised"},403);
   const body=await req.json(),action=String(body.action||"");
   if(action==="list"){
-   const {data,error}=await admin.from("santa_marketing_campaigns").select("id,name,subject,status,created_at,offer_id,offer_business_name,offer_title").order("created_at",{ascending:false});if(error)throw error;
+   const {data,error}=await admin.from("santa_marketing_campaigns").select("id,name,subject,status,created_at,offer_id,offer_business_name,offer_title,body_html").order("created_at",{ascending:false});if(error)throw error;
    const campaigns=await Promise.all((data||[]).map(async c=>{const {data:r}=await admin.from("santa_marketing_campaign_recipients").select("status").eq("campaign_id",c.id);const stats={awaiting_approval:0,queued:0,sent:0,failed:0,skipped:0,sending:0};(r||[]).forEach(x=>{if(x.status in stats)stats[x.status as keyof typeof stats]++});return {...c,stats}}));
    return json({campaigns});
   }
@@ -37,6 +37,15 @@ Deno.serve(async(req:Request)=>{
    const name=business+" · "+title,subject="A little treat from Santa for your family 🎅";
    const {data,error}=await admin.from("santa_marketing_campaigns").insert({name,subject,preheader:"A local offer waiting in your personal Santa’s Treats booklet",body_html:"",offer_id:offerId,offer_business_name:business,offer_title:title,offer_description:String(o.description||""),offer_terms:String(o.terms||""),offer_external_url:String(o.external_url||""),offer_external_cta_label:String(o.external_cta_label||""),created_by:u.user.id}).select("id,name,subject,status,offer_id,offer_business_name,offer_title").single();
    if(error)throw error;return json({ok:true,campaign:data});
+  }
+  if(action==="save_campaign_message"){
+   const id=String(body.campaign_id||"");if(!id)return json({error:"Campaign required."},400);
+   const message=String(body.personal_message||"").trim().slice(0,1200);
+   const {data:c,error:ce}=await admin.from("santa_marketing_campaigns").select("id,status").eq("id",id).maybeSingle();if(ce)throw ce;if(!c)return json({error:"Campaign not found."},404);
+   if(!["draft","ready"].includes(c.status))return json({error:"This campaign can no longer be edited because it is sending, paused or completed."},409);
+   const {count,error:re}=await admin.from("santa_marketing_campaign_recipients").select("id",{count:"exact",head:true}).eq("campaign_id",id).in("status",["sent","sending"]);if(re)throw re;if(count)return json({error:"This campaign already has emails sent or sending, so its message cannot be changed."},409);
+   const {error}=await admin.from("santa_marketing_campaigns").update({body_html:message,updated_at:new Date().toISOString()}).eq("id",id);if(error)throw error;
+   return json({ok:true});
   }
   if(action==="build_audience"){
    const id=String(body.campaign_id||"");if(!id)return json({error:"Campaign required."},400);
