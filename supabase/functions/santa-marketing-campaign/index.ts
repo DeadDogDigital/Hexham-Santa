@@ -89,6 +89,8 @@ Deno.serve(async(req:Request)=>{
    const id=String(body.campaign_id||"");const {data:c,error:ce}=await admin.from("santa_marketing_campaigns").select("*").eq("id",id).single();if(ce)throw ce;
    if(c.status==="paused"||c.status==="completed")return json({error:"Campaign is paused or completed."},409);
    const {data:sendLock,error:sendLockError}=await admin.from("santa_marketing_campaigns").update({status:"sending",updated_at:new Date().toISOString()}).eq("id",id).in("status",["draft","ready"]).select("id").maybeSingle();if(sendLockError)throw sendLockError;if(!sendLock)return json({error:"Campaign is paused, completed or already sending."},409);
+   const sendCampaignId=id;
+   try{
    if(!c.offer_title||!c.offer_business_name)return json({error:"This campaign has no selected offer."},400);
    const key=Deno.env.get("RESEND_API_KEY");if(!key)return json({error:"Email delivery is not configured."},503);
    const {data:rows,error:re}=await admin.from("santa_marketing_campaign_recipients").select("*").eq("campaign_id",id).eq("status","queued").order("created_at").limit(25);if(re)throw re;
@@ -117,6 +119,7 @@ Deno.serve(async(req:Request)=>{
    if(!remaining&&!pendingApproval&&!inProgress)await admin.from("santa_marketing_campaigns").update({status:"completed",updated_at:new Date().toISOString()}).eq("id",id);
    else await admin.from("santa_marketing_campaigns").update({status:"draft",updated_at:new Date().toISOString()}).eq("id",id);
    return json({ok:true,sent,failed,remaining,pendingApproval,inProgress});
+   }catch(sendError){await admin.from("santa_marketing_campaigns").update({status:"draft",updated_at:new Date().toISOString()}).eq("id",sendCampaignId).eq("status","sending");throw sendError;}
   }
   return json({error:"Unknown action"},400);
  }catch(e){console.error("santa-marketing-campaign",e);return json({error:"Campaign request could not be completed."},500);}
