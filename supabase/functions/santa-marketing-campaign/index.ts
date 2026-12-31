@@ -13,7 +13,7 @@ Deno.serve(async(req:Request)=>{
   // Public, token-based unsubscribe. This branch intentionally runs before admin authentication.
   const unsubscribe=url.searchParams.get("unsubscribe");
   if(req.method==="GET"&&unsubscribe){
-   const {data:row,error}=await admin.from("santa_marketing_unsubscribes").select("email").eq("token",unsubscribe).maybeSingle();
+   const {data:row,error}=await admin.from("santa_marketing_unsubscribe_tokens").select("email").eq("token",unsubscribe).maybeSingle();
    if(error||!row)return new Response("<h1>Link not recognised</h1><p>Please contact Santa in Hexham if you need help.</p>",{status:404,headers:{"Content-Type":"text/html; charset=utf-8"}});
    const {error:saveError}=await admin.from("santa_marketing_unsubscribes").upsert({email:row.email,token:unsubscribe,unsubscribed_at:new Date().toISOString()},{onConflict:"email"});
    if(saveError)throw saveError;
@@ -100,7 +100,7 @@ Deno.serve(async(req:Request)=>{
     try{
      const email=String(r.recipient_email).toLowerCase();
      const {data:unsub,error:unsubErr}=await admin.from("santa_marketing_unsubscribes").select("email").eq("email",email).maybeSingle();if(unsubErr)throw unsubErr;if(unsub){await admin.from("santa_marketing_campaign_recipients").update({status:"skipped",error_message:"Customer unsubscribed."}).eq("id",r.id);continue;}
-     const {data:tokenRow,error:tokenErr}=await admin.from("santa_marketing_unsubscribes").upsert({email,token:crypto.randomUUID()},{onConflict:"email"}).select("token").single();if(tokenErr)throw tokenErr;
+     const {data:tokenRow,error:tokenErr}=await admin.from("santa_marketing_unsubscribe_tokens").upsert({email,token:crypto.randomUUID()},{onConflict:"email"}).select("token").single();if(tokenErr)throw tokenErr;
      const booklet="https://booklets.hexhamsanta.co.uk/treats/"+encodeURIComponent(r.booklet_token);
      const unsubscribeUrl="https://atqhqizzfnsokulmupmy.supabase.co/functions/v1/santa-marketing-campaign?unsubscribe="+encodeURIComponent(tokenRow.token);
      const first=esc(String(r.recipient_name||"there").trim().split(/\s+/)[0]);
